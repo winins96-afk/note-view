@@ -54,7 +54,7 @@ button,input{font:inherit}
 .stat small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
 
 .search-wrap{position:sticky;top:56px;z-index:10;background:var(--bg);padding:2px 0 8px}
-.search{width:100%;padding:11px 14px;border:1px solid #cbd3dc;border-radius:11px;font-size:15px;background:#fff}
+.search{width:100%;padding:11px 14px;border:1px solid #cbd3dc;border-radius:11px;font-size:16px;background:#fff}
 .chips{display:flex;gap:6px;overflow-x:auto;padding:8px 0 2px;-webkit-overflow-scrolling:touch}
 .chip{flex:0 0 auto;border:1px solid var(--line);background:#fff;color:var(--muted);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600;cursor:pointer}
 .chip.active{background:var(--brand);border-color:var(--brand);color:#fff}
@@ -133,6 +133,7 @@ window.__EMBEDDED_VAULT__ = /*__EMBEDDED_VAULT__*/null/*__END_EMBEDDED_VAULT__*/
   const askKey = on => { $('#keyBox').hidden = !on; $('#keyInput').required = on; };
   const keyError = msg => Object.assign(new Error(msg), {needKey: true});
   let data = null, curTab = 'today', curDebtorId = null, searchText = '', debtorFilter = 'all', legalFilter = 'all', curPw = '';
+  let composing = false, shown = 200, backY = 0, pushed = false;
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const won = n => n == null || isNaN(n) ? '—' : Number(n).toLocaleString('ko-KR') + '원';
@@ -254,36 +255,81 @@ window.__EMBEDDED_VAULT__ = /*__EMBEDDED_VAULT__*/null/*__END_EMBEDDED_VAULT__*/
     </div>`).join('');
     $('#main').innerHTML = html;
   }
-  function renderDebtors() {
-    const all = data.debtors || [];
-    const q = searchText.trim().toLowerCase();
-    const list = all.filter(d => {
+  // 글자를 자모로 풀어 이어 붙임. "김겨"까지만 쳐도 "김경수"가 나오게 하려는 것(조합 중인 마지막 글자)
+  const CHO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ', JUNG = ['ㅏ','ㅐ','ㅑ','ㅒ','ㅓ','ㅔ','ㅕ','ㅖ','ㅗ','ㅗㅏ','ㅗㅐ','ㅗㅣ','ㅛ','ㅜ','ㅜㅓ','ㅜㅔ','ㅜㅣ','ㅠ','ㅡ','ㅡㅣ','ㅣ'];
+  const JONG = ['','ㄱ','ㄲ','ㄱㅅ','ㄴ','ㄴㅈ','ㄴㅎ','ㄷ','ㄹ','ㄹㄱ','ㄹㅁ','ㄹㅂ','ㄹㅅ','ㄹㅌ','ㄹㅍ','ㄹㅎ','ㅁ','ㅂ','ㅂㅅ','ㅅ','ㅆ','ㅇ','ㅈ','ㅊ','ㅋ','ㅌ','ㅍ','ㅎ'];
+  const LONE = {ㄳ:'ㄱㅅ',ㄵ:'ㄴㅈ',ㄶ:'ㄴㅎ',ㄺ:'ㄹㄱ',ㄻ:'ㄹㅁ',ㄼ:'ㄹㅂ',ㄽ:'ㄹㅅ',ㄾ:'ㄹㅌ',ㄿ:'ㄹㅍ',ㅀ:'ㄹㅎ',ㅄ:'ㅂㅅ',ㅘ:'ㅗㅏ',ㅙ:'ㅗㅐ',ㅚ:'ㅗㅣ',ㅝ:'ㅜㅓ',ㅞ:'ㅜㅔ',ㅟ:'ㅜㅣ',ㅢ:'ㅡㅣ'};
+  const jamo = s => [...s].map(c => { const n = c.charCodeAt(0) - 0xAC00; return n >= 0 && n < 11172 ? CHO[Math.floor(n / 588)] + JUNG[Math.floor(n % 588 / 28)] + JONG[n % 28] : LONE[c] || c; }).join('');
+  // PC에서 저장할 때 새 지역 이름으로 바뀐 주소를 예전 이름과 줄인 이름으로도 찾음. 새 이름은 끊어 둬서 "광주"로 찾을 때 목포가 나오지 않게 함. PC의 build\search.js와 같은 규칙
+  const CUT = '\u0001', cut = s => s.replace(/전남광(주?)/g, (_, j) => '전' + CUT + '남' + CUT + '광' + (j ? CUT + '주' : ''));
+  const OLD = [[/전남광주통합특별시(?=\s*(?:동|서|남|북|광산)구)/g, '광주광역시'], [/전남광주통합특별시/g, '전라남도'], [/전북특별자치도/g, '전라북도'], [/강원특별자치도/g, '강원도'], [/제주특별자치도/g, '제주도']];
+  const SHORT = [[/광주광역시/g, '광주'], [/전라남도/g, '전남'], [/전라북도/g, '전북'], [/강원도/g, '강원'], [/제주도/g, '제주'], [/충청북도/g, '충북'], [/충청남도/g, '충남'], [/경상북도/g, '경북'], [/경상남도/g, '경남'], [/경기도/g, '경기'], [/(서울)특별시|(부산|대구|인천|대전|울산)광역시|(세종)특별자치시/g, (_, a, b, c) => a || b || c], [/광주 (?=(?:동|서|남|북|광산)구)/g, '광주광역시 광주 ']];
+  const swap = (s, list) => list.reduce((t, [from, to]) => t.replace(from, to), s);
+  const hays = new WeakMap();
+  function hayOf(d) {
+    let h = hays.get(d);
+    if (!h) {
+      const base = [d.name, d.phone, ...(d.oldPhones || []), d.address, ...(d.oldAddresses || []), d.memo, d.cid].filter(Boolean).join('\n').normalize('NFC').toLowerCase(), old = swap(base, OLD), text = [...new Set([cut(base), old, swap(old, SHORT)])].join('\n');
+      h = {text, flat: text.replace(/\s+/g, ''), jamo: jamo(text), nums: [d.phone, ...(d.oldPhones || []), d.cid].map(x => String(x || '').replace(/\D/g, '')).filter(Boolean)};
+      hays.set(d, h);
+    }
+    return h;
+  }
+  function searchDebtors() {
+    const base = (data.debtors || []).filter(d => {
       if (debtorFilter === 'pay' && !d.tags?.some(t => t === '분납' || t === '입금약속')) return false;
       if (debtorFilter === 'legal' && !d.hasLegal) return false;
       if (debtorFilter === 'focus' && !d.focused) return false;
-      if (!q) return true;
-      const hay = [d.name, d.phone, d.address, d.oldAddress, d.memo, d.cid].join(' ').toLowerCase();
-      return hay.includes(q);
+      return true;
     });
-    const chips = [['all','전체'],['pay','분납·약속'],['legal','법조치'],['focus','집중·협의']];
-    let html = `<div class="search-wrap">
-      <input id="qInput" class="search" type="search" placeholder="이름, 전화번호, 주소, 메모 검색" value="${esc(searchText)}">
-      <div class="chips">${chips.map(([k, lb]) => `<button type="button" class="chip${debtorFilter === k ? ' active' : ''}" data-dfilter="${k}">${lb}</button>`).join('')}</div>
-    </div>`;
-    html += `<div class="sec-h"><span>검색 결과 ${list.length}명</span></div>`;
+    const words = cut(searchText.normalize('NFC').trim().toLowerCase()).split(/\s+/).filter(Boolean), joined = words.join('');
+    if (!words.length) return base;
+    const digits = /^[\d\s\-.()+]+$/.test(searchText) ? searchText.replace(/\D/g, '') : '';  // 전화번호는 하이픈 없이 쳐도 찾음
+    const exact = base.filter(d => { const h = hayOf(d); return words.every(w => h.text.includes(w)) || h.flat.includes(joined) || (digits.length >= 3 && h.nums.some(n => n.includes(digits))); });
+    if (exact.length) return exact;
+    const soft = words.map(jamo);
+    return base.filter(d => { const h = hayOf(d); return soft.every(w => h.jamo.includes(w)); });
+  }
+  // 검색창과 칩은 한 번만 만들고 목록만 다시 그림. 글자마다 검색창까지 새로 그리면 한글 조합이 끊겨 "김경수"가 "ㄱㅣㅁㄱㅕㅇㅅㅜ"로 풀림(2026-12-24)
+  // 조합이 끊기지 않게, 치는 동안에는 검색창의 값도 손대지 않음
+  function renderDebtors() {
+    if (!$('#debtorList')) {
+      const chips = [['all','전체'],['pay','분납·약속'],['legal','법조치'],['focus','집중·협의']];
+      $('#main').innerHTML = `<div class="search-wrap">
+        <input id="qInput" class="search" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="이름, 전화번호, 주소, 메모 검색" value="${esc(searchText)}">
+        <div class="chips">${chips.map(([k, lb]) => `<button type="button" class="chip" data-dfilter="${k}">${lb}</button>`).join('')}</div>
+      </div>
+      <div id="debtorList"></div>`;
+      composing = false;
+      const qi = $('#qInput'), typed = () => { if (qi.value === searchText) return; searchText = qi.value; shown = 200; renderDebtorList(); };
+      qi.addEventListener('compositionstart', () => { composing = true; });
+      qi.addEventListener('compositionend', () => { composing = false; typed(); });
+      qi.addEventListener('input', typed);  // 아이폰 한글 자판은 조합 신호를 보내지 않으므로 여기서도 바로 찾음
+      qi.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && !composing) qi.blur(); });
+    }
+    renderDebtorList();
+  }
+  function renderDebtorList() {
+    document.querySelectorAll('[data-dfilter]').forEach(b => b.classList.toggle('active', b.dataset.dfilter === debtorFilter));
+    const list = searchDebtors();
+    let html = `<div class="sec-h"><span>검색 결과 ${list.length}명</span></div>`;
     if (!list.length) html += `<div class="card empty">조건에 맞는 채무자가 없습니다.</div>`;
-    else html += list.slice(0, 200).map(d => `<div class="row-item" data-open-debtor="${esc(d.id)}">
+    else html += list.slice(0, shown).map(d => `<div class="row-item" data-open-debtor="${esc(d.id)}">
       <div class="row-top"><span class="row-name">${esc(d.name)} <small style="font-weight:500;color:var(--muted)">${esc([d.birth, d.sex].filter(Boolean).join(' '))}</small></span><span style="font-weight:700;color:var(--brand-d)">${d.principal != null ? man(d.principal) + '원' : ''}</span></div>
       <div class="row-sub">${esc(d.phone || '연락처 없음')}${d.address ? ' · ' + esc(d.address) : ''}</div>
       ${(d.tags?.length || d.statusText) ? `<div class="badges">${(d.tags || []).map(t => `<span class="b b-teal">${esc(t)}</span>`).join('')}${d.statusText ? `<span class="b b-warn">${esc(d.statusText)}</span>` : ''}</div>` : ''}
     </div>`).join('');
-    if (list.length > 200) html += `<div class="empty">상위 200명만 표시했습니다. 검색어를 입력해 좁혀 주세요.</div>`;
-    $('#main').innerHTML = html;
-    const qi = $('#qInput');
-    if (qi) {
-      qi.oninput = () => { searchText = qi.value; renderDebtors(); const nq = $('#qInput'); if (nq) { nq.focus(); nq.setSelectionRange(nq.value.length, nq.value.length); } };
-    }
+    if (list.length > shown) html += `<button type="button" class="btn" style="width:100%;padding:13px" data-more>나머지 ${list.length - shown}명 더 보기</button>`;
+    $('#debtorList').innerHTML = html;
   }
+  // 상세를 열 때 보던 자리를 적어 두고, 돌아오면 그 자리로. 아이폰의 뒤로 가기(옆으로 밀기)도 목록으로 돌아옴
+  function openDebtor(id) {
+    if (!(data.debtors || []).some(d => d.id === id)) { toast('채무자 목록에 없는 사람입니다'); return; }
+    backY = window.scrollY; curDebtorId = id;
+    try { history.pushState({debtor: id}, ''); pushed = true; } catch { pushed = false; }
+    render(); window.scrollTo(0, 0);
+  }
+  function closeDebtor() { curDebtorId = null; render(); window.scrollTo(0, backY); }
   function renderDebtorDetail(id) {
     const d = (data.debtors || []).find(x => x.id === id);
     if (!d) { curDebtorId = null; render(); return; }
@@ -326,7 +372,7 @@ window.__EMBEDDED_VAULT__ = /*__EMBEDDED_VAULT__*/null/*__END_EMBEDDED_VAULT__*/
         d.logs.map(l => `<div class="list-line"><b>${esc(l.date || '')}</b> ${esc(l.kind || '')}<div class="row-sub">${esc(l.text || '')}</div></div>`).join('') + `</div>`;
     }
     $('#main').innerHTML = html;
-    $('#backBtn').onclick = () => { curDebtorId = null; render(); };
+    $('#backBtn').onclick = () => { const was = pushed; pushed = false; closeDebtor(); if (was) history.back(); };
     $('#copyAddrBtn').onclick = () => copyText(d.address || '', '주소');
   }
   function renderLegal() {
@@ -377,18 +423,22 @@ window.__EMBEDDED_VAULT__ = /*__EMBEDDED_VAULT__*/null/*__END_EMBEDDED_VAULT__*/
 
   document.addEventListener('click', e => {
     const t = e.target.closest('[data-tab]');
-    if (t) { curTab = t.dataset.tab; curDebtorId = null; render(); window.scrollTo(0, 0); return; }
+    if (t) { curTab = t.dataset.tab; curDebtorId = null; if (pushed) { pushed = false; history.back(); } render(); window.scrollTo(0, 0); return; }
     const df = e.target.closest('[data-dfilter]');
-    if (df) { debtorFilter = df.dataset.dfilter; renderDebtors(); return; }
+    if (df) { debtorFilter = df.dataset.dfilter; shown = 200; renderDebtors(); return; }
+    if (e.target.closest('[data-more]')) { shown += 200; renderDebtorList(); return; }
     const lf = e.target.closest('[data-lfilter]');
     if (lf) { legalFilter = lf.dataset.lfilter; renderLegal(); return; }
     const od = e.target.closest('[data-open-debtor]');
-    if (od && od.dataset.openDebtor) { curDebtorId = od.dataset.openDebtor; render(); window.scrollTo(0, 0); return; }
+    if (od && od.dataset.openDebtor) { openDebtor(od.dataset.openDebtor); return; }
   });
+  try { history.scrollRestoration = 'manual'; } catch {}
+  window.addEventListener('popstate', () => { if (!pushed) return; pushed = false; if (curDebtorId) closeDebtor(); });
   $('#unlockForm').onsubmit = e => { e.preventDefault(); const pw = $('#pwInput').value, key = $('#keyInput').value.trim(); if (key) curKey = key; if (pw) void loadAndUnlock(pw, false); };
   $('#refreshBtn').onclick = () => { if (curPw) void loadAndUnlock(curPw, false); };
   $('#lockBtn').onclick = () => {
-    curPw = ''; data = null; curDebtorId = null;
+    curPw = ''; data = null; curDebtorId = null; searchText = ''; debtorFilter = 'all'; $('#main').innerHTML = '';
+    if (pushed) { pushed = false; history.back(); }
     try { localStorage.removeItem(LS_KEY); } catch {}
     $('#pwInput').value = ''; $('#app').hidden = true; $('#gate').hidden = false;
   };
